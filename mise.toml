@@ -1,0 +1,17 @@
+[tools]
+elixir = "1.19.5-otp-28"
+erlang = "28.3.1"
+elixir-ls = "0.30.0"
+# zig is required by Burrito to bundle BEAM into a single binary for `mix release`.
+# Burrito 1.5 pins to exactly zig 0.15.2.
+zig = "0.15.2"
+# pandoc is a runtime dependency of `oborg md2org`. Pinned here so the dev
+# workflow (spike harness, integration tests) works out-of-the-box after
+# `mise install`. End users install pandoc separately per the README.
+pandoc = "latest"
+# postgres = "18.1"
+"npm:tailwindcss" = "latest"
+"npm:@tailwindcss/cli" = "latest"
+"npm:@fission-ai/openspec" = "latest"
+"npm:clavix" = "latest"
+jj = "latest"
