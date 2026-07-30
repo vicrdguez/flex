@@ -108,6 +108,21 @@ defmodule Flex.StoreTest do
     end
   end
 
+  test "rejects unsupported entries and removes the call's staging directory", %{
+    source: source,
+    store: store
+  } do
+    File.mkdir_p!(Path.join(source, "run"))
+    fifo = Path.join(source, "run/pipe")
+    {_, 0} = System.cmd("mkfifo", [fifo], stderr_to_stdout: true)
+
+    assert Flex.Store.put(store, source, "tool", "1.0") ==
+             {:error, {:unsupported_entry, "run/pipe"}}
+
+    assert published_paths(store) == []
+    assert File.ls!(Path.join(store, ".staging")) == []
+  end
+
   defp published_paths(store) do
     case File.ls(store) do
       {:ok, names} -> Enum.reject(names, &(&1 == ".staging"))
