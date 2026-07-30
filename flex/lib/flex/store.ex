@@ -1,0 +1,296 @@
+defmodule Flex.Store do
+  @moduledoc "Stores prepared directories as immutable, Git-compatible Artifacts."
+
+  import Bitwise
+
+  @type reason ::
+          {:invalid_input, term()}
+          | {:unsupported_entry, String.t()}
+          | {:corrupt_artifact, Path.t()}
+          | {:filesystem, Path.t(), File.posix()}
+
+  @spec put(Path.t(), Path.t(), String.t(), String.t()) ::
+          {:ok, %{tree_hash: String.t(), path: Path.t()}} | {:error, reason()}
+  def put(store_root, source_dir, name, version) do
+    store = Path.expand(store_root)
+    staging = Path.join(store, ".staging")
+    stage = Path.join(staging, Integer.to_string(System.unique_integer([:positive, :monotonic])))
+
+    with :ok <- ensure_directory(store, 0o700),
+         :ok <- ensure_directory(staging, 0o700),
+         :ok <- make_directory(stage, 0o700) do
+      try do
+        materialize(stage, store, source_dir, name, version)
+      after
+        cleanup(stage)
+      end
+    end
+  end
+
+  defp materialize(stage, store, source, name, version) do
+    with :ok <- copy_contents(source, stage, ""),
+         {:ok, digest} <- hash_tree(stage),
+         tree_hash = Base.encode16(digest, case: :lower),
+         path = Path.join(store, "#{tree_hash}-#{name}-#{version}"),
+         :ok <- normalize_contents(stage),
+         :ok <- rename(stage, path),
+         :ok <- chmod(path, 0o555) do
+      {:ok, %{tree_hash: tree_hash, path: path}}
+    end
+  end
+
+  defp ensure_directory(path, mode) do
+    case File.mkdir_p(path) do
+      :ok -> chmod(path, mode)
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp make_directory(path, mode) do
+    case File.mkdir(path) do
+      :ok -> chmod(path, mode)
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp copy_contents(source, destination, relative) do
+    case File.ls(source) do
+      {:ok, names} ->
+        Enum.reduce_while(names, :ok, fn name, :ok ->
+          source_path = Path.join(source, name)
+          destination_path = Path.join(destination, name)
+          entry_relative = if relative == "", do: name, else: Path.join(relative, name)
+
+          case copy_entry(source_path, destination_path, entry_relative) do
+            :ok -> {:cont, :ok}
+            error -> {:halt, error}
+          end
+        end)
+
+      {:error, reason} ->
+        filesystem(source, reason)
+    end
+  end
+
+  defp copy_entry(source, destination, relative) do
+    case File.lstat(source) do
+      {:ok, %{type: :directory}} ->
+        with :ok <- make_directory(destination, 0o700) do
+          copy_contents(source, destination, relative)
+        end
+
+      {:ok, %{type: :regular, mode: mode}} ->
+        with :ok <- copy_file(source, destination) do
+          chmod(destination, if(band(mode, 0o111) == 0, do: 0o600, else: 0o700))
+        end
+
+      {:ok, %{type: :symlink}} ->
+        with {:ok, target} <- read_link(source),
+             :ok <- make_symlink(target, destination) do
+          :ok
+        end
+
+      {:ok, _stat} ->
+        {:error, {:unsupported_entry, relative}}
+
+      {:error, reason} ->
+        filesystem(source, reason)
+    end
+  end
+
+  defp copy_file(source, destination) do
+    case File.cp(source, destination) do
+      :ok -> :ok
+      {:error, reason} -> filesystem(source, reason)
+    end
+  end
+
+  defp read_link(path) do
+    case File.read_link(path) do
+      {:ok, target} -> {:ok, target}
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp make_symlink(target, path) do
+    case File.ln_s(target, path) do
+      :ok -> :ok
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp hash_tree(path) do
+    with {:ok, names} <- list(path),
+         {:ok, entries} <- hash_entries(path, names) do
+      body =
+        entries
+        |> Enum.sort_by(fn {name, directory?, _entry} ->
+          name <> if(directory?, do: "/", else: <<0>>)
+        end)
+        |> Enum.map(fn {_name, _directory?, entry} -> entry end)
+
+      {:ok, hash_object("tree", body)}
+    end
+  end
+
+  defp hash_entries(path, names) do
+    Enum.reduce_while(names, {:ok, []}, fn name, {:ok, entries} ->
+      entry_path = Path.join(path, name)
+
+      case hash_entry(entry_path, name) do
+        {:ok, entry} -> {:cont, {:ok, [entry | entries]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp hash_entry(path, name) do
+    case File.lstat(path) do
+      {:ok, %{type: :directory}} ->
+        with {:ok, digest} <- hash_tree(path) do
+          {:ok, {name, true, ["40000 ", name, 0, digest]}}
+        end
+
+      {:ok, %{type: :regular, mode: mode, size: size}} ->
+        with {:ok, digest} <- hash_file(path, size) do
+          file_mode = if band(mode, 0o111) == 0, do: "100644 ", else: "100755 "
+          {:ok, {name, false, [file_mode, name, 0, digest]}}
+        end
+
+      {:ok, %{type: :symlink}} ->
+        with {:ok, target} <- read_link(path) do
+          {:ok, {name, false, ["120000 ", name, 0, hash_object("blob", target)]}}
+        end
+
+      {:ok, _stat} ->
+        {:error, {:unsupported_entry, path}}
+
+      {:error, reason} ->
+        filesystem(path, reason)
+    end
+  end
+
+  defp hash_file(path, size) do
+    case File.open(path, [:read, :binary]) do
+      {:ok, file} ->
+        context = :crypto.hash_init(:sha256)
+        context = :crypto.hash_update(context, ["blob ", Integer.to_string(size), 0])
+        result = hash_chunks(file, context, path)
+        File.close(file)
+        result
+
+      {:error, reason} ->
+        filesystem(path, reason)
+    end
+  end
+
+  defp hash_chunks(file, context, path) do
+    case IO.binread(file, 64 * 1024) do
+      bytes when is_binary(bytes) -> hash_chunks(file, :crypto.hash_update(context, bytes), path)
+      :eof -> {:ok, :crypto.hash_final(context)}
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp hash_object(type, body) do
+    size = IO.iodata_length(body)
+    :crypto.hash(:sha256, [type, " ", Integer.to_string(size), 0, body])
+  end
+
+  defp normalize_contents(path) do
+    with {:ok, names} <- list(path) do
+      normalize_children(path, names)
+    end
+  end
+
+  defp normalize(path) do
+    case File.lstat(path) do
+      {:ok, %{type: :directory}} ->
+        with {:ok, names} <- list(path),
+             :ok <- normalize_children(path, names) do
+          chmod(path, 0o555)
+        end
+
+      {:ok, %{type: :regular, mode: mode}} ->
+        chmod(path, if(band(mode, 0o111) == 0, do: 0o444, else: 0o555))
+
+      {:ok, %{type: :symlink}} ->
+        :ok
+
+      {:ok, _stat} ->
+        {:error, {:unsupported_entry, path}}
+
+      {:error, reason} ->
+        filesystem(path, reason)
+    end
+  end
+
+  defp normalize_children(path, names) do
+    Enum.reduce_while(names, :ok, fn name, :ok ->
+      case normalize(Path.join(path, name)) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp list(path) do
+    case File.ls(path) do
+      {:ok, names} -> {:ok, names}
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp chmod(path, mode) do
+    case File.chmod(path, mode) do
+      :ok -> :ok
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp rename(source, destination) do
+    case File.rename(source, destination) do
+      :ok -> :ok
+      {:error, reason} -> filesystem(destination, reason)
+    end
+  end
+
+  defp cleanup(path) do
+    case File.lstat(path) do
+      {:ok, %{type: :directory}} ->
+        make_writable(path)
+        File.rm_rf(path)
+        :ok
+
+      {:ok, _stat} ->
+        File.rm(path)
+        :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, _reason} ->
+        :ok
+    end
+  end
+
+  defp make_writable(path) do
+    case File.lstat(path) do
+      {:ok, %{type: :directory}} ->
+        File.chmod(path, 0o700)
+
+        case File.ls(path) do
+          {:ok, names} -> Enum.each(names, &make_writable(Path.join(path, &1)))
+          {:error, _reason} -> :ok
+        end
+
+      {:ok, %{type: :regular}} ->
+        File.chmod(path, 0o600)
+
+      _other ->
+        :ok
+    end
+  end
+
+  defp filesystem(path, reason), do: {:error, {:filesystem, path, reason}}
+end

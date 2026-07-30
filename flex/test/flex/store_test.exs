@@ -1,0 +1,113 @@
+defmodule Flex.StoreTest do
+  use ExUnit.Case, async: true
+
+  import Bitwise
+
+  setup do
+    root = Path.join(System.tmp_dir!(), "flex-store-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(root)
+
+    on_exit(fn ->
+      System.cmd("chmod", ["-R", "u+w", root], stderr_to_stdout: true)
+      File.rm_rf!(root)
+    end)
+
+    %{root: root, source: Path.join(root, "source"), store: Path.join(root, "store")}
+  end
+
+  test "publishes a Git-compatible immutable Artifact", %{
+    root: root,
+    source: source,
+    store: store
+  } do
+    File.mkdir_p!(Path.join(source, "bin"))
+    File.mkdir_p!(Path.join(source, ".git"))
+    File.write!(Path.join(source, "bin/tool"), "#!/bin/sh\necho flex\n")
+    File.chmod!(Path.join(source, "bin/tool"), 0o751)
+    File.write!(Path.join(source, "data"), "artifact bytes")
+    File.chmod!(Path.join(source, "data"), 0o640)
+    File.ln!(Path.join(source, "data"), Path.join(source, "hard-link"))
+    File.write!(Path.join(source, ".git/HEAD"), "ref: refs/heads/main\n")
+    File.ln_s!("/outside/absolute", Path.join(source, "absolute-link"))
+    File.ln_s!("../../outside", Path.join(source, "escaping-link"))
+    File.ln_s!("missing", Path.join(source, "dangling-link"))
+
+    expected_hash = git_tree_hash(source, Path.join(root, "oracle"))
+
+    assert {:ok, %{tree_hash: ^expected_hash, path: path}} =
+             Flex.Store.put(store, source, "tool", "1.2.3")
+
+    assert path == Path.join(Path.expand(store), "#{expected_hash}-tool-1.2.3")
+    assert File.read!(Path.join(path, "bin/tool")) == "#!/bin/sh\necho flex\n"
+    assert File.read!(Path.join(path, "data")) == "artifact bytes"
+    assert File.read!(Path.join(path, ".git/HEAD")) == "ref: refs/heads/main\n"
+    assert File.read_link!(Path.join(path, "absolute-link")) == "/outside/absolute"
+    assert File.read_link!(Path.join(path, "escaping-link")) == "../../outside"
+    assert File.read_link!(Path.join(path, "dangling-link")) == "missing"
+
+    refute File.stat!(Path.join(path, "data")).inode ==
+             File.stat!(Path.join(path, "hard-link")).inode
+
+    assert mode(store) == 0o700
+    assert mode(path) == 0o555
+    assert mode(Path.join(path, "bin")) == 0o555
+    assert mode(Path.join(path, "bin/tool")) == 0o555
+    assert mode(Path.join(path, "data")) == 0o444
+    assert mode(Path.join(path, ".git/HEAD")) == 0o444
+
+    assert File.read!(Path.join(source, "data")) == "artifact bytes"
+    assert mode(Path.join(source, "bin/tool")) == 0o751
+    assert mode(Path.join(source, "data")) == 0o640
+  end
+
+  defp mode(path), do: band(File.stat!(path).mode, 0o777)
+
+  defp git_tree_hash(source, repo) do
+    File.mkdir_p!(repo)
+    {_, 0} = System.cmd("git", ["init", "--quiet", "--object-format=sha256"], cd: repo)
+    git_tree(source, repo)
+  end
+
+  defp git_tree(directory, repo) do
+    entries =
+      directory
+      |> File.ls!()
+      |> Enum.map(fn name -> git_entry(Path.join(directory, name), name, repo) end)
+
+    input = Path.join(repo, "mktree-#{System.unique_integer([:positive])}")
+    File.write!(input, entries)
+
+    {hash, 0} =
+      System.cmd("sh", ["-c", ~S[git mktree -z < "$1"], "sh", input],
+        cd: repo,
+        stderr_to_stdout: true
+      )
+
+    File.rm!(input)
+    String.trim(hash)
+  end
+
+  defp git_entry(path, name, repo) do
+    stat = File.lstat!(path)
+
+    case stat.type do
+      :directory ->
+        ["040000 tree ", git_tree(path, repo), "\t", name, 0]
+
+      :regular ->
+        mode = if band(stat.mode, 0o111) == 0, do: "100644", else: "100755"
+        [mode, " blob ", git_blob(File.read!(path), repo), "\t", name, 0]
+
+      :symlink ->
+        ["120000 blob ", git_blob(File.read_link!(path), repo), "\t", name, 0]
+    end
+  end
+
+  defp git_blob(bytes, repo) do
+    input = Path.join(repo, "blob-#{System.unique_integer([:positive])}")
+    File.write!(input, bytes)
+    {hash, 0} = System.cmd("git", ["hash-object", "-w", input], cd: repo)
+    File.rm!(input)
+    String.trim(hash)
+  end
+end
