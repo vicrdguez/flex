@@ -60,6 +60,26 @@ defmodule Flex.StoreTest do
     assert mode(Path.join(source, "data")) == 0o640
   end
 
+  test "includes empty directories in Artifact identity", %{root: root, store: store} do
+    empty_source = Path.join(root, "empty-source")
+    directory_source = Path.join(root, "directory-source")
+    File.mkdir_p!(empty_source)
+    File.mkdir_p!(Path.join(directory_source, "empty"))
+
+    assert {:ok, %{tree_hash: empty_hash}} =
+             Flex.Store.put(store, empty_source, "empty", "1.0")
+
+    assert {:ok, %{tree_hash: directory_hash, path: path}} =
+             Flex.Store.put(store, directory_source, "with-empty-dir", "1.0")
+
+    refute empty_hash == directory_hash
+
+    assert directory_hash ==
+             "9fc689a402e1fd0bf84615acc428a0fb714b36fe32941d3846e7460f77e5e8e5"
+
+    assert File.dir?(Path.join(path, "empty"))
+  end
+
   defp mode(path), do: band(File.stat!(path).mode, 0o777)
 
   defp git_tree_hash(source, repo) do
