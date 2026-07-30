@@ -80,6 +80,42 @@ defmodule Flex.StoreTest do
     assert File.dir?(Path.join(path, "empty"))
   end
 
+  test "rejects invalid Store inputs without publishing an Artifact", %{
+    root: root,
+    source: source
+  } do
+    File.mkdir_p!(source)
+    File.write!(Path.join(root, "source-file"), "not a directory")
+    File.ln_s!(source, Path.join(root, "source-link"))
+    File.write!(Path.join(root, "store-file"), "not a directory")
+
+    cases = [
+      {Path.join(root, "store-1"), Path.join(root, "missing"), "tool", "1.0"},
+      {Path.join(root, "store-2"), Path.join(root, "source-file"), "tool", "1.0"},
+      {Path.join(root, "store-3"), Path.join(root, "source-link"), "tool", "1.0"},
+      {Path.join(root, "store-4"), source, "", "1.0"},
+      {Path.join(root, "store-5"), source, "bad/name", "1.0"},
+      {Path.join(root, "store-6"), source, "tool", ""},
+      {Path.join(root, "store-7"), source, "tool", "bad/version"},
+      {Path.join(root, "store-file"), source, "tool", "1.0"}
+    ]
+
+    for {store, invalid_source, name, version} <- cases do
+      assert {:error, {:invalid_input, _detail}} =
+               Flex.Store.put(store, invalid_source, name, version)
+
+      assert published_paths(store) == []
+    end
+  end
+
+  defp published_paths(store) do
+    case File.ls(store) do
+      {:ok, names} -> Enum.reject(names, &(&1 == ".staging"))
+      {:error, :enoent} -> []
+      {:error, :enotdir} -> []
+    end
+  end
+
   defp mode(path), do: band(File.stat!(path).mode, 0o777)
 
   defp git_tree_hash(source, repo) do

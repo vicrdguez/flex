@@ -3,6 +3,8 @@ defmodule Flex.Store do
 
   import Bitwise
 
+  @identifier ~r/\A[A-Za-z0-9._+-]+\z/
+
   @type reason ::
           {:invalid_input, term()}
           | {:unsupported_entry, String.t()}
@@ -12,20 +14,57 @@ defmodule Flex.Store do
   @spec put(Path.t(), Path.t(), String.t(), String.t()) ::
           {:ok, %{tree_hash: String.t(), path: Path.t()}} | {:error, reason()}
   def put(store_root, source_dir, name, version) do
-    store = Path.expand(store_root)
-    staging = Path.join(store, ".staging")
-    stage = Path.join(staging, Integer.to_string(System.unique_integer([:positive, :monotonic])))
+    with :ok <- validate_identifier(name, :name),
+         :ok <- validate_identifier(version, :version),
+         :ok <- validate_source(source_dir),
+         :ok <- validate_store_root(store_root) do
+      store = Path.expand(store_root)
+      staging = Path.join(store, ".staging")
 
-    with :ok <- ensure_directory(store, 0o700),
-         :ok <- ensure_directory(staging, 0o700),
-         :ok <- make_directory(stage, 0o700) do
-      try do
-        materialize(stage, store, source_dir, name, version)
-      after
-        cleanup(stage)
+      stage =
+        Path.join(staging, Integer.to_string(System.unique_integer([:positive, :monotonic])))
+
+      with :ok <- ensure_directory(store, 0o700),
+           :ok <- ensure_directory(staging, 0o700),
+           :ok <- make_directory(stage, 0o700) do
+        try do
+          materialize(stage, store, source_dir, name, version)
+        after
+          cleanup(stage)
+        end
       end
     end
   end
+
+  defp validate_identifier(value, field) do
+    if is_binary(value) and String.valid?(value) and Regex.match?(@identifier, value) do
+      :ok
+    else
+      {:error, {:invalid_input, field}}
+    end
+  end
+
+  defp validate_source(path) when is_binary(path) do
+    case File.lstat(path) do
+      {:ok, %{type: :directory}} -> :ok
+      {:ok, _stat} -> {:error, {:invalid_input, :source_not_directory}}
+      {:error, :enoent} -> {:error, {:invalid_input, :source_not_directory}}
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp validate_source(_path), do: {:error, {:invalid_input, :source_not_directory}}
+
+  defp validate_store_root(path) when is_binary(path) do
+    case File.lstat(Path.expand(path)) do
+      {:ok, %{type: :directory}} -> :ok
+      {:ok, _stat} -> {:error, {:invalid_input, :store_root_not_directory}}
+      {:error, :enoent} -> :ok
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp validate_store_root(_path), do: {:error, {:invalid_input, :store_root_not_directory}}
 
   defp materialize(stage, store, source, name, version) do
     with :ok <- copy_contents(source, stage, ""),
@@ -40,9 +79,21 @@ defmodule Flex.Store do
   end
 
   defp ensure_directory(path, mode) do
-    case File.mkdir_p(path) do
-      :ok -> chmod(path, mode)
-      {:error, reason} -> filesystem(path, reason)
+    case File.lstat(path) do
+      {:ok, %{type: :directory}} ->
+        chmod(path, mode)
+
+      {:ok, _stat} ->
+        filesystem(path, :enotdir)
+
+      {:error, :enoent} ->
+        case File.mkdir_p(path) do
+          :ok -> ensure_directory(path, mode)
+          {:error, reason} -> filesystem(path, reason)
+        end
+
+      {:error, reason} ->
+        filesystem(path, reason)
     end
   end
 
