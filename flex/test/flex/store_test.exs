@@ -132,6 +132,37 @@ defmodule Flex.StoreTest do
     assert published_paths(store) == [Path.basename(first.path)]
   end
 
+  test "concurrent puts converge on one Artifact and clean losing stages", %{
+    source: source,
+    store: store
+  } do
+    File.mkdir_p!(source)
+    File.write!(Path.join(source, "tool"), :binary.copy("artifact", 128 * 1024))
+    caller = self()
+
+    tasks =
+      for _ <- 1..8 do
+        Task.async(fn ->
+          send(caller, {:ready, self()})
+          receive do: (:go -> Flex.Store.put(store, source, "tool", "1.0"))
+        end)
+      end
+
+    pids =
+      for _ <- tasks do
+        assert_receive {:ready, pid}
+        pid
+      end
+
+    Enum.each(pids, &send(&1, :go))
+    results = Task.await_many(tasks, 10_000)
+
+    assert [result] = Enum.uniq(results)
+    assert {:ok, %{path: path}} = result
+    assert published_paths(store) == [Path.basename(path)]
+    assert File.ls!(Path.join(store, ".staging")) == []
+  end
+
   defp published_paths(store) do
     case File.ls(store) do
       {:ok, names} -> Enum.reject(names, &(&1 == ".staging"))
