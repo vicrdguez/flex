@@ -177,6 +177,26 @@ defmodule Flex.StoreTest do
              Enum.sort([Path.basename(first.path), Path.basename(second.path)])
   end
 
+  test "repairs writable permission drift in a valid Artifact", %{source: source, store: store} do
+    File.mkdir_p!(Path.join(source, "bin"))
+    File.write!(Path.join(source, "bin/tool"), "executable")
+    File.chmod!(Path.join(source, "bin/tool"), 0o755)
+    File.write!(Path.join(source, "data"), "read only")
+
+    assert {:ok, artifact} = Flex.Store.put(store, source, "tool", "1.0")
+
+    File.chmod!(artifact.path, 0o755)
+    File.chmod!(Path.join(artifact.path, "bin"), 0o755)
+    File.chmod!(Path.join(artifact.path, "bin/tool"), 0o755)
+    File.chmod!(Path.join(artifact.path, "data"), 0o644)
+
+    assert Flex.Store.put(store, source, "tool", "1.0") == {:ok, artifact}
+    assert mode(artifact.path) == 0o555
+    assert mode(Path.join(artifact.path, "bin")) == 0o555
+    assert mode(Path.join(artifact.path, "bin/tool")) == 0o555
+    assert mode(Path.join(artifact.path, "data")) == 0o444
+  end
+
   defp published_paths(store) do
     case File.ls(store) do
       {:ok, names} -> Enum.reject(names, &(&1 == ".staging"))
