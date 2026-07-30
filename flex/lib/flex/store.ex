@@ -21,17 +21,9 @@ defmodule Flex.Store do
       store = Path.expand(store_root)
       staging = Path.join(store, ".staging")
 
-      stage =
-        Path.join(staging, Integer.to_string(System.unique_integer([:positive, :monotonic])))
-
       with :ok <- ensure_directory(store, 0o700),
-           :ok <- ensure_directory(staging, 0o700),
-           :ok <- make_directory(stage, 0o700) do
-        try do
-          materialize(stage, store, source_dir, name, version)
-        after
-          cleanup(stage)
-        end
+           :ok <- ensure_directory(staging, 0o700) do
+        with_stage(staging, &materialize(&1, store, source_dir, name, version))
       end
     end
   end
@@ -65,6 +57,30 @@ defmodule Flex.Store do
   end
 
   defp validate_store_root(_path), do: {:error, {:invalid_input, :store_root_not_directory}}
+
+  defp with_stage(staging, materialize) do
+    stage = Path.join(staging, Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false))
+
+    case File.mkdir(stage) do
+      :ok ->
+        result =
+          case chmod(stage, 0o700) do
+            :ok -> materialize.(stage)
+            error -> error
+          end
+
+        case cleanup(stage) do
+          :ok -> result
+          error -> error
+        end
+
+      {:error, :eexist} ->
+        with_stage(staging, materialize)
+
+      {:error, reason} ->
+        filesystem(stage, reason)
+    end
+  end
 
   defp materialize(stage, store, source, name, version) do
     with :ok <- copy_contents(source, stage, ""),
@@ -342,37 +358,51 @@ defmodule Flex.Store do
   defp cleanup(path) do
     case File.lstat(path) do
       {:ok, %{type: :directory}} ->
-        make_writable(path)
-        File.rm_rf(path)
-        :ok
+        with :ok <- make_writable(path) do
+          case File.rm_rf(path) do
+            {:ok, _removed} -> :ok
+            {:error, reason, failed_path} -> filesystem(failed_path, reason)
+          end
+        end
 
       {:ok, _stat} ->
-        File.rm(path)
-        :ok
+        case File.rm(path) do
+          :ok -> :ok
+          {:error, reason} -> filesystem(path, reason)
+        end
 
       {:error, :enoent} ->
         :ok
 
-      {:error, _reason} ->
-        :ok
+      {:error, reason} ->
+        filesystem(path, reason)
     end
   end
 
   defp make_writable(path) do
     case File.lstat(path) do
       {:ok, %{type: :directory}} ->
-        File.chmod(path, 0o700)
-
-        case File.ls(path) do
-          {:ok, names} -> Enum.each(names, &make_writable(Path.join(path, &1)))
-          {:error, _reason} -> :ok
+        with :ok <- chmod(path, 0o700),
+             {:ok, names} <- list(path) do
+          Enum.reduce_while(names, :ok, fn name, :ok ->
+            case make_writable(Path.join(path, name)) do
+              :ok -> {:cont, :ok}
+              error -> {:halt, error}
+            end
+          end)
         end
 
       {:ok, %{type: :regular}} ->
-        File.chmod(path, 0o600)
+        chmod(path, 0o600)
 
-      _other ->
+      {:ok, _stat} ->
         :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        filesystem(path, reason)
     end
   end
 
