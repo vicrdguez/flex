@@ -197,6 +197,24 @@ defmodule Flex.StoreTest do
     assert mode(Path.join(artifact.path, "data")) == 0o444
   end
 
+  test "refuses corrupted existing Artifact content", %{source: source, store: store} do
+    File.mkdir_p!(source)
+    File.write!(Path.join(source, "tool"), "original")
+    assert {:ok, artifact} = Flex.Store.put(store, source, "tool", "1.0")
+
+    stored_file = Path.join(artifact.path, "tool")
+    File.chmod!(stored_file, 0o644)
+    File.write!(stored_file, "corrupted")
+    File.chmod!(stored_file, 0o444)
+
+    assert Flex.Store.put(store, source, "tool", "1.0") ==
+             {:error, {:corrupt_artifact, artifact.path}}
+
+    assert File.read!(stored_file) == "corrupted"
+    assert published_paths(store) == [Path.basename(artifact.path)]
+    assert File.ls!(Path.join(store, ".staging")) == []
+  end
+
   defp published_paths(store) do
     case File.ls(store) do
       {:ok, names} -> Enum.reject(names, &(&1 == ".staging"))
