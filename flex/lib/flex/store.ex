@@ -72,9 +72,49 @@ defmodule Flex.Store do
          tree_hash = Base.encode16(digest, case: :lower),
          path = Path.join(store, "#{tree_hash}-#{name}-#{version}"),
          :ok <- normalize_contents(stage),
-         :ok <- rename(stage, path),
-         :ok <- chmod(path, 0o555) do
+         :ok <- publish(stage, path, digest) do
       {:ok, %{tree_hash: tree_hash, path: path}}
+    end
+  end
+
+  defp publish(stage, path, expected_digest) do
+    case File.lstat(path) do
+      {:ok, _stat} -> verify_existing(path, expected_digest)
+      {:error, :enoent} -> publish_new(stage, path, expected_digest)
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp publish_new(stage, path, expected_digest) do
+    case File.rename(stage, path) do
+      :ok -> chmod(path, 0o555)
+      {:error, reason} -> verify_race_winner(path, expected_digest, reason)
+    end
+  end
+
+  defp verify_race_winner(path, expected_digest, rename_reason) do
+    case File.lstat(path) do
+      {:ok, _stat} -> verify_existing(path, expected_digest)
+      {:error, :enoent} -> filesystem(path, rename_reason)
+      {:error, reason} -> filesystem(path, reason)
+    end
+  end
+
+  defp verify_existing(path, expected_digest) do
+    case File.lstat(path) do
+      {:ok, %{type: :directory}} ->
+        case hash_tree(path) do
+          {:ok, ^expected_digest} -> normalize(path)
+          {:ok, _other_digest} -> {:error, {:corrupt_artifact, path}}
+          {:error, {:unsupported_entry, _entry}} -> {:error, {:corrupt_artifact, path}}
+          error -> error
+        end
+
+      {:ok, _stat} ->
+        {:error, {:corrupt_artifact, path}}
+
+      {:error, reason} ->
+        filesystem(path, reason)
     end
   end
 
@@ -296,13 +336,6 @@ defmodule Flex.Store do
     case File.chmod(path, mode) do
       :ok -> :ok
       {:error, reason} -> filesystem(path, reason)
-    end
-  end
-
-  defp rename(source, destination) do
-    case File.rename(source, destination) do
-      :ok -> :ok
-      {:error, reason} -> filesystem(destination, reason)
     end
   end
 

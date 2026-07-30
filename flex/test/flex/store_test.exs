@@ -123,6 +123,15 @@ defmodule Flex.StoreTest do
     assert File.ls!(Path.join(store, ".staging")) == []
   end
 
+  test "reuses a completed Artifact", %{source: source, store: store} do
+    File.mkdir_p!(source)
+    File.write!(Path.join(source, "tool"), "same bytes")
+
+    assert {:ok, first} = Flex.Store.put(store, source, "tool", "1.0")
+    assert Flex.Store.put(store, source, "tool", "1.0") == {:ok, first}
+    assert published_paths(store) == [Path.basename(first.path)]
+  end
+
   defp published_paths(store) do
     case File.ls(store) do
       {:ok, names} -> Enum.reject(names, &(&1 == ".staging"))
