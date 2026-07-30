@@ -163,6 +163,20 @@ defmodule Flex.StoreTest do
     assert File.ls!(Path.join(store, ".staging")) == []
   end
 
+  test "keeps readable paths distinct from content identity", %{source: source, store: store} do
+    File.mkdir_p!(source)
+    File.write!(Path.join(source, "tool"), "same content")
+
+    assert {:ok, first} = Flex.Store.put(store, source, "tool", "1.0")
+    assert {:ok, second} = Flex.Store.put(store, source, "renamed-tool", "2.0")
+
+    assert first.tree_hash == second.tree_hash
+    refute first.path == second.path
+
+    assert Enum.sort(published_paths(store)) ==
+             Enum.sort([Path.basename(first.path), Path.basename(second.path)])
+  end
+
   defp published_paths(store) do
     case File.ls(store) do
       {:ok, names} -> Enum.reject(names, &(&1 == ".staging"))
