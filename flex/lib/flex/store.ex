@@ -87,6 +87,8 @@ defmodule Flex.Store do
          {:ok, digest} <- hash_tree(stage),
          tree_hash = Base.encode16(digest, case: :lower),
          path = Path.join(store, "#{tree_hash}-#{name}-#{version}"),
+         # ponytail: APFS rejects renaming a 0555 directory, so publish the normalized children
+         # before immediately making the renamed root read-only.
          :ok <- normalize_contents(stage),
          :ok <- publish(stage, path, digest) do
       {:ok, %{tree_hash: tree_hash, path: path}}
