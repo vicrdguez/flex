@@ -73,11 +73,17 @@ defmodule Flex.Store do
     do: {:error, {:invalid_input, :store_root_not_directory}}
 
   defp resolve_path(path, followed_links \\ 0) do
-    [root | parts] = path |> Path.expand() |> Path.split()
+    [root | parts] = path |> Path.absname() |> Path.split()
     resolve_path(root, parts, followed_links)
   end
 
   defp resolve_path(path, [], _followed_links), do: {:ok, path}
+
+  defp resolve_path(path, ["." | parts], followed_links),
+    do: resolve_path(path, parts, followed_links)
+
+  defp resolve_path(path, [".." | parts], followed_links),
+    do: resolve_path(Path.dirname(path), parts, followed_links)
 
   defp resolve_path(path, [part | parts], followed_links) do
     candidate = Path.join(path, part)
@@ -85,7 +91,7 @@ defmodule Flex.Store do
     case File.lstat(candidate) do
       {:ok, %{type: :symlink}} when followed_links < 40 ->
         with {:ok, target} <- filesystem_result(File.read_link(candidate), candidate) do
-          target = Path.expand(target, Path.dirname(candidate))
+          target = Path.absname(target, Path.dirname(candidate))
           resolve_path(Path.join([target | parts]), followed_links + 1)
         end
 
