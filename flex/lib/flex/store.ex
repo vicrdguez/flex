@@ -87,8 +87,7 @@ defmodule Flex.Store do
          {:ok, digest} <- hash_tree(stage),
          tree_hash = Base.encode16(digest, case: :lower),
          path = Path.join(store, "#{tree_hash}-#{name}-#{version}"),
-         # ponytail: APFS rejects renaming a 0555 directory, so publish the normalized children
-         # before immediately making the renamed root read-only.
+         # Keep the staged root at 0700; publication ends with the atomic rename.
          :ok <- normalize_contents(stage),
          :ok <- publish(stage, path, digest) do
       {:ok, %{tree_hash: tree_hash, path: path}}
@@ -105,7 +104,7 @@ defmodule Flex.Store do
 
   defp publish_new(stage, path, expected_digest) do
     case File.rename(stage, path) do
-      :ok -> chmod(path, 0o555)
+      :ok -> :ok
       {:error, reason} -> verify_race_winner(path, expected_digest, reason)
     end
   end

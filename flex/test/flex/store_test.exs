@@ -49,7 +49,7 @@ defmodule Flex.StoreTest do
              File.stat!(Path.join(path, "hard-link")).inode
 
     assert mode(store) == 0o700
-    assert mode(path) == 0o555
+    assert mode(path) == 0o700
     assert mode(Path.join(path, "bin")) == 0o555
     assert mode(Path.join(path, "bin/tool")) == 0o555
     assert mode(Path.join(path, "data")) == 0o444
