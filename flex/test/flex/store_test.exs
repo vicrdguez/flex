@@ -119,16 +119,22 @@ defmodule Flex.StoreTest do
     assert File.ls!(source) == []
   end
 
-  test "rejects a case-equivalent Store root inside the source", %{root: root} do
-    source = Path.join(root, "Source")
-    case_equivalent_store = Path.join(root, "source/store")
-    File.mkdir_p!(source)
+  describe "put/4 overlap validation" do
+    test "rejects a case-equivalent Store root inside the source", %{root: root} do
+      source = Path.join(root, "Source")
+      case_equivalent_store = Path.join(root, "source/store")
+      File.mkdir_p!(source)
 
-    if File.dir?(Path.dirname(case_equivalent_store)) do
-      assert Flex.Store.put(case_equivalent_store, source, "tool", "1.0") ==
-               {:error, {:invalid_input, :store_root_overlaps_source}}
+      case File.dir?(Path.dirname(case_equivalent_store)) do
+        true ->
+          assert Flex.Store.put(case_equivalent_store, source, "tool", "1.0") ==
+                   {:error, {:invalid_input, :store_root_overlaps_source}}
 
-      assert File.ls!(source) == []
+          assert File.ls!(source) == []
+
+        false ->
+          :ok
+      end
     end
   end
 

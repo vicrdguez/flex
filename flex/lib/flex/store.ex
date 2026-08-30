@@ -55,17 +55,19 @@ defmodule Flex.Store do
          {:ok, same_ancestor?} <- same_file_ancestor?(resolved_store, resolved_source) do
       relative = Path.relative_to(resolved_store, resolved_source)
 
-      if same_ancestor? or relative == "." or
-           (Path.type(relative) == :relative and relative != ".." and
-              not String.starts_with?(relative, "../")) do
-        {:error, {:invalid_input, :store_root_overlaps_source}}
-      else
-        case File.lstat(store) do
-          {:ok, %{type: :directory}} -> :ok
-          {:ok, _stat} -> {:error, {:invalid_input, :store_root_not_directory}}
-          {:error, :enoent} -> :ok
-          {:error, reason} -> filesystem(path, reason)
-        end
+      cond do
+        same_ancestor? or relative == "." or
+            (Path.type(relative) == :relative and relative != ".." and
+               not String.starts_with?(relative, "../")) ->
+          {:error, {:invalid_input, :store_root_overlaps_source}}
+
+        true ->
+          case File.lstat(store) do
+            {:ok, %{type: :directory}} -> :ok
+            {:ok, _stat} -> {:error, {:invalid_input, :store_root_not_directory}}
+            {:error, :enoent} -> :ok
+            {:error, reason} -> filesystem(path, reason)
+          end
       end
     end
   end
