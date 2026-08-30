@@ -15,8 +15,8 @@
 - **Receipt** — the state-repo record pinning an installed package. Native
   and `:contained` receipts pin an artifact tree hash (*what the bytes are*);
   `:tracked` receipts pin a manifest blob hash (*what the manager claimed*).
-- **Generation** — one commit on the state repo produced by an apply; the
-  unit of rollback.
+- **Generation** — one commit on the state repo; the unit of rollback. Apply
+  is one producer of generations among others (install, absorb).
 - **Output-addressed** — artifacts are named by the hash of their *content*
   (git's model), not of their recipe (Nix's input-addressing).
 - **Profile** — a named set of activated artifacts materialized as a symlink
