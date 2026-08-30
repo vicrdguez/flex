@@ -51,10 +51,11 @@ defmodule Flex.Store do
     store = Path.expand(path)
 
     with {:ok, resolved_store} <- resolve_path(store),
-         {:ok, resolved_source} <- resolve_path(source) do
+         {:ok, resolved_source} <- resolve_path(source),
+         {:ok, same_ancestor?} <- same_file_ancestor?(resolved_store, resolved_source) do
       relative = Path.relative_to(resolved_store, resolved_source)
 
-      if relative == "." or
+      if same_ancestor? or relative == "." or
            (Path.type(relative) == :relative and relative != ".." and
               not String.starts_with?(relative, "../")) do
         {:error, {:invalid_input, :store_root_overlaps_source}}
@@ -71,6 +72,36 @@ defmodule Flex.Store do
 
   defp validate_store_root(_path, _source),
     do: {:error, {:invalid_input, :store_root_not_directory}}
+
+  defp same_file_ancestor?(path, source) do
+    with {:ok, stat} <- filesystem_result(File.stat(source), source) do
+      ancestor_has_identity?(path, {stat.major_device, stat.inode})
+    end
+  end
+
+  defp ancestor_has_identity?(path, identity) do
+    parent = Path.dirname(path)
+
+    case File.stat(path) do
+      {:ok, stat} when {stat.major_device, stat.inode} == identity ->
+        {:ok, true}
+
+      {:ok, _stat} when parent != path ->
+        ancestor_has_identity?(parent, identity)
+
+      {:ok, _stat} ->
+        {:ok, false}
+
+      {:error, :enoent} when parent != path ->
+        ancestor_has_identity?(parent, identity)
+
+      {:error, :enoent} ->
+        {:ok, false}
+
+      {:error, reason} ->
+        filesystem(path, reason)
+    end
+  end
 
   defp resolve_path(path, followed_links \\ 0) do
     [root | parts] = path |> Path.absname() |> Path.split()
