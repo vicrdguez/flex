@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-07-08
-- **Amended:** 2026-07-29
+- **Amended:** 2026-08-30
 
 ## Context
 
@@ -55,12 +55,19 @@ hard-link relationships, ownership, timestamps, ACLs, xattrs, and
 non-executable permission bits are not represented.
 
 Materialization copies into a unique `0700` directory under
-`<store>/.staging/`, validates and hashes that copy, normalizes its contents to
-`0444` or `0555`, then atomically renames it into place. The Store root is
-`0700`. Repeated and concurrent writes are idempotent: an existing destination
-is re-hashed, writable modes are repaired, and content corruption is reported
-without replacement. A hard crash may leave a hidden staging directory for a
-future GC pass, but never exposes a partial Artifact.
+`<store>/.staging/`, validates and hashes that copy, normalizes everything
+inside it — directories and executable files to `0555`, other files to `0444`
+— then publishes with a single atomic rename of the still-`0700` root. The
+Artifact root directory stays `0700` permanently, like the Store root: POSIX
+`rename` requires the write bit on the directory being moved (macOS/APFS
+returns `EACCES` without it, and OTP offers no bypass), and a post-rename
+`chmod` would only reopen a crash window — the `0700` Store root already keeps
+artifacts unreachable to anyone but the owner. Nothing is mutated after the
+rename. Repeated and concurrent writes are idempotent: an existing destination
+is re-hashed, permission drift is repaired back to this exact profile
+(including the root), and content corruption is reported without replacement.
+A hard crash may leave a hidden staging directory for a future GC pass, but
+never exposes a partial Artifact.
 
 flex encodes Git SHA-256 blob and tree objects directly with OTP's cryptography
 support and verifies compatibility against Git in tests. It does not create a
@@ -79,3 +86,11 @@ compression, native-build, or packaging behavior that the Store does not need.
   directories; deduplication is deferred until real Store usage justifies it.
 - Two layers must stay consistent: a receipt without its artifact triggers
   re-fetch; an artifact without a receipt is garbage.
+- The writable Artifact root admits OS junk at an artifact's top level (e.g.
+  Finder drops `.DS_Store` into a browsed artifact folder; inner directories
+  are `0555` and stay unreachable). Verification reports the resulting hash
+  mismatch as `corrupt_artifact` — the path hash is the only integrity record,
+  so extra junk and tampering are indistinguishable. The fix is deleting the
+  stray file. Targeted junk repair (delete a root `.DS_Store` only when its
+  removal restores the pinned identity) is deferred until the hazard bites in
+  practice.
