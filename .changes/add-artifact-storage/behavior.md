@@ -14,7 +14,7 @@
 - And every represented entry and symlink target exists unchanged in the Artifact
 - And hard-linked source paths are independent files in the Artifact
 - And the source directory remains unchanged
-- And the Store root is `0700`, Artifact directories and executable files are `0555`, and other files are `0444`
+- And the Store root and the Artifact root are `0700`, inner Artifact directories and executable files are `0555`, and other files are `0444`
 
 #### Scenario: 2. Empty directories participate in identity
 - Given one prepared directory is empty
@@ -71,11 +71,12 @@ Examples:
 
 ### Rule: Existing Artifacts are verified before reuse
 
-#### Scenario: 8. Repair writable permission drift
-- Given a valid existing Artifact whose files and directories have gained write bits
+#### Scenario: 8. Repair permission drift
+- Given a valid existing Artifact whose root mode has drifted to `0777` and whose inner files and directories have gained write bits
 - When the caller puts the same prepared directory, name, and version again
 - Then the call succeeds with the existing tree hash and path
-- And Artifact directories and executable files are restored to `0555`
+- And the Artifact root is restored to `0700`
+- And inner Artifact directories and executable files are restored to `0555`
 - And other files are restored to `0444`
 
 #### Scenario: 9. Refuse corrupted existing content
