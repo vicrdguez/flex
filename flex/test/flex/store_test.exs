@@ -185,13 +185,13 @@ defmodule Flex.StoreTest do
 
     assert {:ok, artifact} = Flex.Store.put(store, source, "tool", "1.0")
 
-    File.chmod!(artifact.path, 0o755)
+    File.chmod!(artifact.path, 0o777)
     File.chmod!(Path.join(artifact.path, "bin"), 0o755)
     File.chmod!(Path.join(artifact.path, "bin/tool"), 0o755)
     File.chmod!(Path.join(artifact.path, "data"), 0o644)
 
     assert Flex.Store.put(store, source, "tool", "1.0") == {:ok, artifact}
-    assert mode(artifact.path) == 0o555
+    assert mode(artifact.path) == 0o700
     assert mode(Path.join(artifact.path, "bin")) == 0o555
     assert mode(Path.join(artifact.path, "bin/tool")) == 0o555
     assert mode(Path.join(artifact.path, "data")) == 0o444

@@ -121,10 +121,17 @@ defmodule Flex.Store do
     case File.lstat(path) do
       {:ok, %{type: :directory}} ->
         case hash_tree(path) do
-          {:ok, ^expected_digest} -> normalize(path)
-          {:ok, _other_digest} -> {:error, {:corrupt_artifact, path}}
-          {:error, {:unsupported_entry, _entry}} -> {:error, {:corrupt_artifact, path}}
-          error -> error
+          {:ok, ^expected_digest} ->
+            with :ok <- normalize_contents(path), do: chmod(path, 0o700)
+
+          {:ok, _other_digest} ->
+            {:error, {:corrupt_artifact, path}}
+
+          {:error, {:unsupported_entry, _entry}} ->
+            {:error, {:corrupt_artifact, path}}
+
+          error ->
+            error
         end
 
       {:ok, _stat} ->
