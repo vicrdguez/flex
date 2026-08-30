@@ -108,6 +108,17 @@ defmodule Flex.StoreTest do
     end
   end
 
+  test "rejects a Store root inside the source without changing the source", %{
+    source: source
+  } do
+    File.mkdir_p!(source)
+
+    assert Flex.Store.put(Path.join(source, "store"), source, "tool", "1.0") ==
+             {:error, {:invalid_input, :store_root_overlaps_source}}
+
+    assert File.ls!(source) == []
+  end
+
   test "rejects unsupported entries and removes the call's staging directory", %{
     source: source,
     store: store

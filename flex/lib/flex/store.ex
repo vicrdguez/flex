@@ -17,7 +17,7 @@ defmodule Flex.Store do
     with :ok <- validate_identifier(name, :name),
          :ok <- validate_identifier(version, :version),
          :ok <- validate_source(source_dir),
-         :ok <- validate_store_root(store_root) do
+         :ok <- validate_store_root(store_root, source_dir) do
       store = Path.expand(store_root)
       staging = Path.join(store, ".staging")
 
@@ -47,16 +47,26 @@ defmodule Flex.Store do
 
   defp validate_source(_path), do: {:error, {:invalid_input, :source_not_directory}}
 
-  defp validate_store_root(path) when is_binary(path) do
-    case File.lstat(Path.expand(path)) do
-      {:ok, %{type: :directory}} -> :ok
-      {:ok, _stat} -> {:error, {:invalid_input, :store_root_not_directory}}
-      {:error, :enoent} -> :ok
-      {:error, reason} -> filesystem(path, reason)
+  defp validate_store_root(path, source) when is_binary(path) do
+    store = Path.expand(path)
+    relative = Path.relative_to(store, Path.expand(source))
+
+    if relative == "." or
+         (Path.type(relative) == :relative and relative != ".." and
+            not String.starts_with?(relative, "../")) do
+      {:error, {:invalid_input, :store_root_overlaps_source}}
+    else
+      case File.lstat(store) do
+        {:ok, %{type: :directory}} -> :ok
+        {:ok, _stat} -> {:error, {:invalid_input, :store_root_not_directory}}
+        {:error, :enoent} -> :ok
+        {:error, reason} -> filesystem(path, reason)
+      end
     end
   end
 
-  defp validate_store_root(_path), do: {:error, {:invalid_input, :store_root_not_directory}}
+  defp validate_store_root(_path, _source),
+    do: {:error, {:invalid_input, :store_root_not_directory}}
 
   defp with_stage(staging, materialize) do
     stage = Path.join(staging, Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false))
@@ -195,13 +205,13 @@ defmodule Flex.Store do
         end
 
       {:ok, %{type: :regular, mode: mode}} ->
-        with :ok <- copy_file(source, destination) do
+        with :ok <- filesystem_result(File.cp(source, destination), source) do
           chmod(destination, if(band(mode, 0o111) == 0, do: 0o600, else: 0o700))
         end
 
       {:ok, %{type: :symlink}} ->
-        with {:ok, target} <- read_link(source),
-             :ok <- make_symlink(target, destination) do
+        with {:ok, target} <- filesystem_result(File.read_link(source), source),
+             :ok <- filesystem_result(File.ln_s(target, destination), destination) do
           :ok
         end
 
@@ -210,27 +220,6 @@ defmodule Flex.Store do
 
       {:error, reason} ->
         filesystem(source, reason)
-    end
-  end
-
-  defp copy_file(source, destination) do
-    case File.cp(source, destination) do
-      :ok -> :ok
-      {:error, reason} -> filesystem(source, reason)
-    end
-  end
-
-  defp read_link(path) do
-    case File.read_link(path) do
-      {:ok, target} -> {:ok, target}
-      {:error, reason} -> filesystem(path, reason)
-    end
-  end
-
-  defp make_symlink(target, path) do
-    case File.ln_s(target, path) do
-      :ok -> :ok
-      {:error, reason} -> filesystem(path, reason)
     end
   end
 
@@ -273,7 +262,7 @@ defmodule Flex.Store do
         end
 
       {:ok, %{type: :symlink}} ->
-        with {:ok, target} <- read_link(path) do
+        with {:ok, target} <- filesystem_result(File.read_link(path), path) do
           {:ok, {name, false, ["120000 ", name, 0, hash_object("blob", target)]}}
         end
 
@@ -349,19 +338,12 @@ defmodule Flex.Store do
     end)
   end
 
-  defp list(path) do
-    case File.ls(path) do
-      {:ok, names} -> {:ok, names}
-      {:error, reason} -> filesystem(path, reason)
-    end
-  end
+  defp list(path), do: filesystem_result(File.ls(path), path)
+  defp chmod(path, mode), do: filesystem_result(File.chmod(path, mode), path)
 
-  defp chmod(path, mode) do
-    case File.chmod(path, mode) do
-      :ok -> :ok
-      {:error, reason} -> filesystem(path, reason)
-    end
-  end
+  defp filesystem_result(:ok, _path), do: :ok
+  defp filesystem_result({:ok, value}, _path), do: {:ok, value}
+  defp filesystem_result({:error, reason}, path), do: filesystem(path, reason)
 
   defp cleanup(path) do
     case File.lstat(path) do
