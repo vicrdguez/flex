@@ -49,24 +49,59 @@ defmodule Flex.Store do
 
   defp validate_store_root(path, source) when is_binary(path) do
     store = Path.expand(path)
-    relative = Path.relative_to(store, Path.expand(source))
 
-    if relative == "." or
-         (Path.type(relative) == :relative and relative != ".." and
-            not String.starts_with?(relative, "../")) do
-      {:error, {:invalid_input, :store_root_overlaps_source}}
-    else
-      case File.lstat(store) do
-        {:ok, %{type: :directory}} -> :ok
-        {:ok, _stat} -> {:error, {:invalid_input, :store_root_not_directory}}
-        {:error, :enoent} -> :ok
-        {:error, reason} -> filesystem(path, reason)
+    with {:ok, resolved_store} <- resolve_path(store),
+         {:ok, resolved_source} <- resolve_path(source) do
+      relative = Path.relative_to(resolved_store, resolved_source)
+
+      if relative == "." or
+           (Path.type(relative) == :relative and relative != ".." and
+              not String.starts_with?(relative, "../")) do
+        {:error, {:invalid_input, :store_root_overlaps_source}}
+      else
+        case File.lstat(store) do
+          {:ok, %{type: :directory}} -> :ok
+          {:ok, _stat} -> {:error, {:invalid_input, :store_root_not_directory}}
+          {:error, :enoent} -> :ok
+          {:error, reason} -> filesystem(path, reason)
+        end
       end
     end
   end
 
   defp validate_store_root(_path, _source),
     do: {:error, {:invalid_input, :store_root_not_directory}}
+
+  defp resolve_path(path, followed_links \\ 0) do
+    [root | parts] = path |> Path.expand() |> Path.split()
+    resolve_path(root, parts, followed_links)
+  end
+
+  defp resolve_path(path, [], _followed_links), do: {:ok, path}
+
+  defp resolve_path(path, [part | parts], followed_links) do
+    candidate = Path.join(path, part)
+
+    case File.lstat(candidate) do
+      {:ok, %{type: :symlink}} when followed_links < 40 ->
+        with {:ok, target} <- filesystem_result(File.read_link(candidate), candidate) do
+          target = Path.expand(target, Path.dirname(candidate))
+          resolve_path(Path.join([target | parts]), followed_links + 1)
+        end
+
+      {:ok, %{type: :symlink}} ->
+        filesystem(candidate, :eloop)
+
+      {:ok, _stat} ->
+        resolve_path(candidate, parts, followed_links)
+
+      {:error, :enoent} ->
+        {:ok, Path.join([candidate | parts])}
+
+      {:error, reason} ->
+        filesystem(candidate, reason)
+    end
+  end
 
   defp with_stage(staging, materialize) do
     stage = Path.join(staging, Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false))
