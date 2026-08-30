@@ -8,10 +8,10 @@ flex publishes a prepared directory as an immutable Artifact in an explicit loca
 - Includes hidden files and VCS metadata without following absolute, escaping, or dangling symlinks.
 - Copies hard-linked paths independently and leaves the prepared source unchanged.
 - Rejects invalid source roots, package names, resolved versions, and unsupported filesystem entries without publishing partial Artifacts.
-- Publishes complete Artifacts atomically with read-only file and directory permissions.
+- Publishes complete Artifacts with one atomic rename, leaving each Artifact root owner-only (`0700`) and its contents read-only (`0555` directories and executable files, `0444` other files).
 - Returns the same verified Artifact for repeated or concurrent requests with identical content, name, and version.
 - Gives identical content the same tree identity while keeping different name or version suffixes at distinct paths.
-- Repairs writable permission drift when existing content still matches its identity.
+- Repairs permission drift to that profile when existing content still matches its identity.
 - Reports existing content corruption without replacing it.
 
 ## Out of scope

@@ -37,12 +37,12 @@ Add local Artifact storage through one deep `Flex.Store.put/4` interface. It val
 - A general Git implementation, temporary Git object databases, libgit2, EGit, or Jujutsu as a runtime dependency
 
 ## Definition of Done
-- [ ] A prepared directory is published at an absolute `<tree-hash>-<name>-<version>` path with a Git-compatible SHA-256 identity and exact represented contents.
-- [ ] The Store root and each Artifact root are `0700`, Artifact contents are read-only (`0555` directories and executable files, `0444` other files), nothing is mutated after the publishing rename, the source remains unchanged, and empty directories participate in identity.
-- [ ] Invalid roots, names, versions, and unsupported filesystem entries return stable tagged errors without publishing an Artifact.
-- [ ] Repeated and concurrent puts of the same input return the same Artifact without duplicates.
-- [ ] Identical content requested under different names or versions produces separate paths with the same tree hash.
-- [ ] Permission drift is repaired to the pinned profile when existing content remains valid.
-- [ ] Existing content corruption is reported and is never silently replaced.
-- [ ] Generated placeholder behavior and the empty supervisor are removed; formatting, warning-free compilation, and tests pass without external dependencies.
-- [ ] `docs/capabilities/artifact-storage.md` records the delivered behavior.
+- [x] A prepared directory is published at an absolute `<tree-hash>-<name>-<version>` path with a Git-compatible SHA-256 identity and exact represented contents.
+- [x] The Store root and each Artifact root are `0700`, Artifact contents are read-only (`0555` directories and executable files, `0444` other files), nothing is mutated after the publishing rename, the source remains unchanged, and empty directories participate in identity.
+- [x] Invalid roots, names, versions, and unsupported filesystem entries return stable tagged errors without publishing an Artifact.
+- [x] Repeated and concurrent puts of the same input return the same Artifact without duplicates.
+- [x] Identical content requested under different names or versions produces separate paths with the same tree hash.
+- [x] Permission drift is repaired to the pinned profile when existing content remains valid.
+- [x] Existing content corruption is reported and is never silently replaced.
+- [x] Generated placeholder behavior and the empty supervisor are removed; formatting, warning-free compilation, and tests pass without external dependencies.
+- [x] `docs/capabilities/artifact-storage.md` records the delivered behavior.
